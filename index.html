@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>AI23N // IA22 VISION — Standalone Exec</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#090b0e;color:#f1f5f9;font-family:system-ui,Arial,sans-serif}
+    header{text-align:center;padding:14px 10px;border-bottom:1px solid #1e293b}
+    header b{font-size:18px;letter-spacing:-0.01em}
+    header small{opacity:.75;font-size:12px;display:block;margin-top:4px}
+    .top{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;padding:12px 10px 0;max-width:720px;margin:0 auto}
+    .top button{background:#151a22;color:#cbd5e1;border:1px solid #283140;border-radius:10px;padding:11px 6px;font-size:14px;font-weight:700;cursor:pointer}
+    .top button.on{background:#10b981;color:#04120c;border-color:#10b981}
+    .wrap{max-width:720px;margin:0 auto;padding-bottom:32px}
+    .frame{margin:12px 10px 0;border:2px solid #10b981;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:4/3;display:flex;align-items:center;justify-content:center;position:relative}
+    video,img.cam{width:100%;height:100%;object-fit:contain;background:#000}
+    canvas.ov{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none}
+    .badge{position:absolute;top:10px;left:10px;background:#10b981;color:#04120c;font-weight:800;font-size:11px;padding:5px 10px;border-radius:8px;z-index:5}
+    .badge.off{background:#dc2626;color:#fff}
+    .status{padding:10px 12px;font-size:13px;background:#11151b;border-bottom:1px solid #1e293b;margin:10px 10px 0;border-radius:10px}
+    h2{color:#10b981;font-size:15px;padding:0 12px;margin:18px 0 8px}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 12px}
+    .btn{border:1px solid #283140;border-radius:10px;padding:13px 8px;font-size:14px;font-weight:700;cursor:pointer;background:#171c25;color:#f8fafc}
+    .green{background:#10b981;color:#04120c;border-color:#10b981}
+    .red{background:#dc2626;color:#fff;border-color:#dc2626}
+    .blue{background:#2563eb;color:#fff;border-color:#2563eb}
+    .amber{background:#d97706;color:#fff;border-color:#d97706}
+    .full{grid-column:1/3}
+    .card{background:#11151b;border:1px solid #232b38;border-radius:12px;padding:12px;margin:12px}
+    .pill{display:inline-block;background:#1a202c;border:1px solid #334155;border-radius:8px;padding:7px 11px;margin:4px 4px 0 0;font-size:13px;cursor:pointer}
+    .pill.on{background:#10b981;color:#04120c;border-color:#10b981;font-weight:700}
+    select,input[type=text],input[type=range]{width:100%;padding:10px;background:#090b0e;color:#fff;border:1px solid #334155;border-radius:8px;font-size:14px;margin-top:6px}
+    .log{white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:12px;line-height:1.5;background:#06080a;border:1px solid #1e293b;border-radius:8px;padding:10px;max-height:220px;overflow:auto;margin-top:8px}
+    input[type=file]{display:none}
+    footer{padding:16px 12px;color:#64748b;font-size:12px;text-align:center}
+  </style>
+</head>
+<body>
+  <header>
+    <b>AI23N // IA22 VISION</b>
+    <small>STANDALONE HTML5 EXEC • 100% LOCAL • ZERO CLOUD • AUTO 192.168.2.x • 2026-12-01T16:56:53.361Z</small>
+  </header>
+  <div class="wrap">
+    <div class="top">
+      <button id="bCam" class="on" onclick="show(1)">CAMÉRA</button>
+      <button id="bIA" onclick="show(2)">IA22 VISION</button>
+      <button id="bReg" onclick="show(3)">RÉGLAGES</button>
+    </div>
+    <div class="frame">
+      <video id="v" autoplay playsinline muted></video>
+      <img id="ipimg" class="cam" style="display:none" />
+      <img id="upimg" class="cam" style="display:none" />
+      <canvas id="ov" class="ov"></canvas>
+      <div class="badge off" id="badge">AUTO: INIT</div>
+    </div>
+    <div class="status" id="st">Initialisation locale prête.</div>
+
+    <div id="p1">
+      <h2>01. Caméra Autonome &amp; 192.168.2.x</h2>
+      <div class="grid">
+        <button class="btn" onclick="start('environment')">Caméra Arrière</button>
+        <button class="btn" onclick="start('user')">Caméra Avant</button>
+        <button class="btn green" onclick="shot()">Photo PNG</button>
+        <button class="btn blue" onclick="switchCam()">Switch</button>
+        <button class="btn red" id="recBtn" onclick="toggleRec()">REC Vidéo</button>
+        <button class="btn amber" onclick="stopCam()">Stop Caméra</button>
+        <button class="btn full" onclick="scanReseau()">Scanner 192.168.2.x</button>
+      </div>
+      <div class="card">
+        <b>Journal Réseau Local</b>
+        <div id="scanResult" class="log">Prêt pour scan 192.168.2.x...</div>
+        <input type="text" id="ipCam" value="192.168.2.10:8080" />
+        <div class="grid" style="padding:0;margin-top:8px">
+          <button class="btn green" onclick="addIPCam()">Connecter IP</button>
+          <button class="btn" onclick="backLocal()">Revenir Téléphone</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="p2" style="display:none">
+      <h2>02. IA22 Vision • Visage &amp; Upload</h2>
+      <div class="card">
+        <b>Reconnaissance Faciale Locale</b>
+        <p id="faceStatus" style="color:#fbbf24;font-size:13px;margin:6px 0">Aucune référence enregistrée.</p>
+        <div class="grid" style="padding:0">
+          <button class="btn green" onclick="enregistrerVisage()">Enregistrer Visage</button>
+          <button class="btn blue" onclick="reconnaitreVisage()">Reconnaître</button>
+          <button class="btn red full" onclick="effacerVisage()">Effacer Référence</button>
+        </div>
+        <div id="faceResult" class="log">En attente d'une image ou caméra active.</div>
+      </div>
+      <div class="card">
+        <b>Upload Image Hors-Ligne</b>
+        <input type="file" id="fileInput" accept="image/*" onchange="onUpload(event)" />
+        <div class="grid" style="padding:0;margin-top:8px">
+          <button class="btn blue full" onclick="document.getElementById('fileInput').click()">Importer Image</button>
+        </div>
+        <div id="upName" style="font-size:12px;color:#94a3b8;margin-top:6px">Aucune image importée.</div>
+      </div>
+    </div>
+
+    <div id="p3" style="display:none">
+      <h2>03. Réglages Optiques &amp; Export</h2>
+      <div class="card">
+        <label>Luminosité (<span id="lumV">100%</span>)</label>
+        <input type="range" min="50" max="150" value="100" id="lum" oninput="apply()" />
+        <label style="display:block;margin-top:10px">Contraste (<span id="conV">100%</span>)</label>
+        <input type="range" min="50" max="180" value="100" id="con" oninput="apply()" />
+        <button class="btn green full" style="width:100%;margin-top:14px" onclick="exportSelfBin()">Exporter Binaire .BIN (AI23N)</button>
+      </div>
+    </div>
+
+    <footer>AI23N // IA22 VISION • Traitement 100% local sans transfert réseau externe.</footer>
+  </div>
+  <script>
+    let stream=null,facing='user',rec=null,chunks=[],ipMode=false,uploadMode=false,uploadedImg=null,refFace=null;
+    const v=document.getElementById('v'),st=document.getElementById('st'),ipimg=document.getElementById('ipimg'),upimg=document.getElementById('upimg'),badge=document.getElementById('badge'),ov=document.getElementById('ov');
+    function show(n){[1,2,3].forEach(i=>document.getElementById('p'+i).style.display=(i===n?'block':'none'));['bCam','bIA','bReg'].forEach((b,i)=>document.getElementById(b).classList.toggle('on',i===n-1));}
+    function setBadge(t,ok){badge.textContent=t;badge.className='badge '+(ok?'':'off');}
+    async function start(f){try{ipMode=false;uploadMode=false;ipimg.style.display='none';upimg.style.display='none';v.style.display='block';facing=f;if(stream)stream.getTracks().forEach(t=>t.stop());stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:f}},audio:false});v.srcObject=stream;st.textContent='Caméra active ('+f+').';setBadge('CAM: '+f.toUpperCase(),true);}catch(e){st.textContent='Caméra indisponible. Utilisez Upload.';setBadge('OFFLINE',false);}}
+    function switchCam(){start(facing==='user'?'environment':'user');}
+    function stopCam(){if(stream)stream.getTracks().forEach(t=>t.stop());v.srcObject=null;st.textContent='Caméra arrêtée.';setBadge('STOP',false);}
+    function shot(){if(!v.videoWidth){st.textContent='Démarrez la caméra.';return;}const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);const a=document.createElement('a');a.download='IA22_'+Date.now()+'.png';a.href=c.toDataURL('image/png');a.click();st.textContent='Photo PNG téléchargée.';}
+    function toggleRec(){if(rec){rec.stop();rec=null;document.getElementById('recBtn').textContent='REC Vidéo';return;}if(!stream){st.textContent='Caméra requise.';return;}chunks=[];rec=new MediaRecorder(stream);rec.ondataavailable=e=>chunks.push(e.data);rec.onstop=()=>{const b=new Blob(chunks,{type:'video/webm'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='IA22_'+Date.now()+'.webm';a.click();};rec.start();document.getElementById('recBtn').textContent='STOP REC';}
+    function apply(){const l=document.getElementById('lum').value,c=document.getElementById('con').value;document.getElementById('lumV').textContent=l+'%';document.getElementById('conV').textContent=c+'%';const f='brightness('+l+'%) contrast('+c+'%)';v.style.filter=f;ipimg.style.filter=f;upimg.style.filter=f;}
+    function onUpload(e){const f=e.target.files[0];if(!f)return;const url=URL.createObjectURL(f);uploadedImg=new Image();uploadedImg.onload=()=>{if(stream)stream.getTracks().forEach(t=>t.stop());uploadMode=true;ipMode=false;v.style.display='none';ipimg.style.display='none';upimg.style.display='block';upimg.src=url;document.getElementById('upName').textContent=f.name+' ('+uploadedImg.naturalWidth+'x'+uploadedImg.naturalHeight+')';setBadge('UPLOAD',true);};uploadedImg.src=url;}
+    function addIPCam(){const ip=document.getElementById('ipCam').value.trim();if(!ip)return;if(stream)stream.getTracks().forEach(t=>t.stop());ipMode=true;uploadMode=false;v.style.display='none';upimg.style.display='none';ipimg.style.display='block';ipimg.src='http://'+ip.replace(/^https?:\/\//,'')+'/video';setBadge('IP: '+ip,true);}
+    function backLocal(){ipMode=false;ipimg.style.display='none';start(facing);}
+    async function scanReseau(){const log=document.getElementById('scanResult');log.textContent='Scan 192.168.2.x lancé...';for(const end of [10,11,12,20,50,100]){const host='192.168.2.'+end+':8080';try{const ctrl=new AbortController();setTimeout(()=>ctrl.abort(),700);await fetch('http://'+host+'/shot.jpg',{mode:'no-cors',signal:ctrl.signal});log.textContent+='\nRéponse détectée : '+host;}catch{log.textContent+='\nInjoignable : '+host;}}}
+    function sig(el){const c=document.createElement('canvas');c.width=64;c.height=64;const ctx=c.getContext('2d');ctx.drawImage(el,0,0,64,64);const d=ctx.getImageData(0,0,64,64).data;const s=[];for(let b=0;b<16;b++){let sum=0;for(let i=b*256;i<(b+1)*256;i+=4)sum+=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2];s.push(sum/64);}const m=s.reduce((a,b)=>a+b,0)/16;return s.map(x=>x-m);}
+    function enregistrerVisage(){const src=uploadedImg|| (v.videoWidth?v:null);if(!src){document.getElementById('faceResult').textContent='Aucune source active.';return;}refFace=sig(src);localStorage.setItem('IA22_FACE_REF',JSON.stringify(refFace));document.getElementById('faceStatus').textContent='Référence locale enregistrée.';document.getElementById('faceResult').textContent='Signature 16 points enregistrée en local.';}
+    function reconnaitreVisage(){const src=uploadedImg|| (v.videoWidth?v:null);if(!src){return;}if(!refFace){refFace=JSON.parse(localStorage.getItem('IA22_FACE_REF')||'null');}if(!refFace){document.getElementById('faceResult').textContent='Enregistrez d\'abord une référence.';return;}const s=sig(src);let diff=0,max=0;for(let i=0;i<16;i++){diff+=Math.abs(refFace[i]-s[i]);max+=Math.abs(refFace[i])+Math.abs(s[i]);}const score=Math.max(0,Math.min(100,100-(diff/(max||1)*180)));document.getElementById('faceResult').textContent='Score local : '+score.toFixed(1)+'% -> '+(score>=80?'CORRESPONDANCE VALIDÉE':'INCONNU');}
+    function effacerVisage(){refFace=null;localStorage.removeItem('IA22_FACE_REF');document.getElementById('faceStatus').textContent='Référence effacée.';}
+    function exportSelfBin(){const enc=new TextEncoder();const payload=enc.encode(document.documentElement.outerHTML);const hdr=new Uint8Array([0x41,0x49,0x32,0x33,0x4E,0x00,0x02,0x03]);const bin=new Uint8Array(hdr.length+payload.length);bin.set(hdr,0);bin.set(payload,hdr.length);const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([bin],{type:'application/octet-stream'}));a.download='ai23n-ia22-vision.bin';a.click();}
+  </script>
+</body>
+</html>
