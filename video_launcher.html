@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>NetSecurePro IA22 Video Launcher</title>
+  <script>
+    fetch("config.json")
+      .then(r => r.json())
+      .then(cfg => {
+        let url = "#";
+        if (cfg.flux === "youtube") url = cfg.youtube_url;
+        else if (cfg.flux === "peertube") url = cfg.peertube_url;
+        else if (cfg.flux === "ipcam") url = cfg.ipcam_url;
+        else if (cfg.flux === "ui") url = "index.html";
+        if (url !== "#") window.location.href = url;
+      })
+      .catch(err => {
+        document.getElementById("msg").textContent = "Erreur de lecture config.json (lancez via un serveur HTTP local).";
+      });
+  </script>
+</head>
+<body style="background:#090b0e;color:#f1f5f9;font-family:system-ui,sans-serif;padding:20px">
+  <h2>🎥 Lancement IA22 Private/Live Video</h2>
+  <p id="msg">Chargement du flux en cours...</p>
+</body>
+</html>
