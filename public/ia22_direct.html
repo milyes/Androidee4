@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IA22 — Accès Direct HTML</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: #090b0e;
+      color: #f1f5f9;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    .wrap {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+    .card {
+      background: #11151b;
+      border: 1px solid #232b38;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    h1 { margin: 0 0 6px; font-size: 20px; color: #10b981; }
+    .sub { margin: 0 0 14px; color: #94a3b8; font-size: 13px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    input, button {
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      font-size: 14px;
+    }
+    input {
+      flex: 1 1 240px;
+      background: #090b0e;
+      color: #f8fafc;
+    }
+    button {
+      background: #10b981;
+      color: #04120c;
+      border-color: #10b981;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button.sec {
+      background: #1e293b;
+      color: #f1f5f9;
+      border-color: #334155;
+    }
+    .stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #000;
+      border: 1px solid #232b38;
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    video, img, iframe {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      object-fit: contain;
+    }
+    .log {
+      margin: 0;
+      padding: 10px;
+      background: #06080a;
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      color: #cbd5e1;
+      font-family: ui-monospace, monospace;
+      font-size: 12px;
+      max-height: 180px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>IA22 — Mode HTML Direct</h1>
+      <p class="sub">Ouverture directe sans mot de passe : caméra locale, image/flux ou page embed.</p>
+
+      <div class="row">
+        <button type="button" id="btnCamEnv">Caméra Arrière</button>
+        <button type="button" id="btnCamUser">Caméra Avant</button>
+        <button type="button" id="btnStop" class="sec">Stop</button>
+        <button type="button" id="btnShot" class="sec">Photo PNG</button>
+      </div>
+
+      <div class="row">
+        <input type="text" id="targetUrl" placeholder="URL (ex: https://www.youtube-nocookie.com/embed/... ou http://192.168.2.10:8080/video)" />
+        <button type="button" id="btnOpenImg">Afficher Flux/Image</button>
+        <button type="button" id="btnOpenFrame" class="sec">Afficher Embed</button>
+      </div>
+
+      <div class="stage" id="stage">
+        <video id="vid" autoplay playsinline muted></video>
+        <img id="imgView" style="display:none" alt="Flux ou image" />
+        <iframe id="frameView" style="display:none" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen"></iframe>
+      </div>
+    </div>
+
+    <div class="card">
+      <pre class="log" id="log">Prêt — aucun mot de passe requis.</pre>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const vid = document.getElementById("vid");
+      const imgView = document.getElementById("imgView");
+      const frameView = document.getElementById("frameView");
+      const urlInput = document.getElementById("targetUrl");
+      const logEl = document.getElementById("log");
+
+      let stream = null;
+
+      function log(msg) {
+        const t = new Date().toLocaleTimeString();
+        logEl.textContent += "\n[" + t + "] " + msg;
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      function hideAll() {
+        vid.style.display = "none";
+        imgView.style.display = "none";
+        frameView.style.display = "none";
+        frameView.removeAttribute("src");
+        imgView.removeAttribute("src");
+      }
+
+      function stopStream() {
+        if (stream) {
+          stream.getTracks().forEach(function (track) { track.stop(); });
+          stream = null;
+        }
+        vid.srcObject = null;
+      }
+
+      function normalizeHttpUrl(raw) {
+        const val = String(raw || "").trim();
+        if (!val) return null;
+        const candidate = /^https?:\/\//i.test(val) ? val : "http://" + val;
+        try {
+          const u = new URL(candidate);
+          if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+          return u.toString();
+        } catch (_e) {
+          return null;
+        }
+      }
+
+      async function startCam(facing) {
+        try {
+          stopStream();
+          hideAll();
+          vid.style.display = "block";
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: facing } },
+            audio: false
+          });
+          vid.srcObject = stream;
+          log("Caméra active (" + facing + ").");
+        } catch (err) {
+          log("Caméra indisponible : " + err.message);
+        }
+      }
+
+      function takeShot() {
+        if (!vid.videoWidth || vid.style.display === "none") {
+          log("Aucune vidéo caméra active pour la capture.");
+          return;
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = vid.videoWidth;
+        canvas.height = vid.videoHeight;
+        canvas.getContext("2d").drawImage(vid, 0, 0);
+        const link = document.createElement("a");
+        link.href = canvas.toDataURL("image/png");
+        link.download = "capture_" + Date.now() + ".png";
+        link.click();
+        log("Capture PNG enregistrée.");
+      }
+
+      function openAsMedia() {
+        const safeUrl = normalizeHttpUrl(urlInput.value);
+        if (!safeUrl) {
+          log("URL invalide.");
+          return;
+        }
+        stopStream();
+        hideAll();
+        imgView.style.display = "block";
+        imgView.src = safeUrl;
+        log("Chargement image/flux : " + safeUrl);
+      }
+
+      function openAsFrame() {
+        const safeUrl = normalizeHttpUrl(urlInput.value);
+        if (!safeUrl) {
+          log("URL invalide.");
+          return;
+        }
+        stopStream();
+        hideAll();
+        frameView.style.display = "block";
+        frameView.src = safeUrl;
+        log("Chargement embed : " + safeUrl);
+      }
+
+      document.getElementById("btnCamEnv").addEventListener("click", function () { startCam("environment"); });
+      document.getElementById("btnCamUser").addEventListener("click", function () { startCam("user"); });
+      document.getElementById("btnStop").addEventListener("click", function () {
+        stopStream();
+        hideAll();
+        log("Arrêté.");
+      });
+      document.getElementById("btnShot").addEventListener("click", takeShot);
+      document.getElementById("btnOpenImg").addEventListener("click", openAsMedia);
+      document.getElementById("btnOpenFrame").addEventListener("click", openAsFrame);
+    })();
+  </script>
+</body>
+</html>
