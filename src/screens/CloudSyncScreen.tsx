@@ -12,6 +12,8 @@ import {
   Trash2,
   Play,
   Sliders,
+  KeyRound,
+  ExternalLink,
 } from 'lucide-react';
 import { useAudioSync } from '../context/AudioSyncContext';
 import { NetsecureProLicenseCard } from '../components/NetsecureProLicenseCard';
@@ -38,6 +40,10 @@ export const CloudSyncScreen: React.FC = () => {
     deleteRemoteDriveFile,
     userGoogleEmail,
     isGoogleAccountConnected,
+    oauthSession,
+    isConnectingGoogle,
+    driveError,
+    connectGoogleOAuthPopup,
     isRealDeviceModeGlobal,
     activateAllRealModeParameters,
   } = useAudioSync();
@@ -133,23 +139,38 @@ export const CloudSyncScreen: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-xs font-bold text-[var(--ash-text-secondary)]">
-              {tr('Compte Google Drive Connecté', 'Connected Google Drive Account')}
+              {tr('Compte Google Drive Connecté (Mode Réel)', 'Connected Google Drive Account (Real Mode)')}
             </div>
-            <div className="text-sm font-extrabold text-[var(--ash-text-primary)] flex items-center gap-2">
-              {userGoogleEmail}
+            <div className="text-sm font-extrabold text-[var(--ash-text-primary)] flex items-center gap-2 flex-wrap">
+              {oauthSession.email || userGoogleEmail}
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                   isGoogleAccountConnected
                     ? 'bg-emerald-500/15 text-emerald-400'
-                    : 'bg-red-500/15 text-red-400'
+                    : 'bg-amber-500/15 text-amber-300'
                 }`}
               >
-                {isGoogleAccountConnected ? 'OAuth2 OK' : 'Offline'}
+                {isGoogleAccountConnected
+                  ? tr('OAuth2 Actif ✓', 'OAuth2 Active ✓')
+                  : tr('Non Connecté', 'Not Connected')}
               </span>
             </div>
           </div>
 
           <div className="flex flex-wrap gap-2">
+            {!isGoogleAccountConnected && (
+              <button
+                type="button"
+                disabled={isConnectingGoogle}
+                onClick={() => void connectGoogleOAuthPopup(userGoogleEmail)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 text-xs font-extrabold"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                {isConnectingGoogle
+                  ? tr('Connexion...', 'Connecting...')
+                  : tr('Connecter Google', 'Connect Google')}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void fetchDriveRemoteFiles()}
@@ -170,30 +191,57 @@ export const CloudSyncScreen: React.FC = () => {
           </div>
         </div>
 
+        {driveError && (
+          <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">
+            {driveError}
+          </div>
+        )}
+
         {/* Remote Drive Files Preview */}
-        <div className="space-y-1.5 max-h-44 overflow-y-auto">
-          {remoteDriveFiles.map((f) => (
-            <div
-              key={f.id}
-              className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--ash-bg)] border border-[var(--ash-outline)]/25 text-xs"
-            >
-              <div className="min-w-0">
-                <div className="font-mono font-bold text-[var(--ash-text-primary)] truncate">
-                  {f.name}
+        <div className="space-y-1.5 max-h-48 overflow-y-auto">
+          {remoteDriveFiles.length === 0 ? (
+            <div className="p-3 rounded-xl bg-[var(--ash-bg)] border border-[var(--ash-outline)]/25 text-xs text-[var(--ash-text-secondary)]">
+              {isGoogleAccountConnected
+                ? tr('Cliquez sur "Lister Drive" pour charger les fichiers Google Drive.', 'Click "List Drive" to load Google Drive files.')
+                : tr('Connectez votre compte Google OAuth 2.0 pour afficher votre Google Drive réel.', 'Connect your Google OAuth 2.0 account to view your real Google Drive.')}
+            </div>
+          ) : (
+            remoteDriveFiles.map((f) => (
+              <div
+                key={f.id}
+                className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--ash-bg)] border border-[var(--ash-outline)]/25 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="font-mono font-bold text-[var(--ash-text-primary)] truncate">
+                    {f.name}
+                  </div>
+                  <div className="text-[10px] text-[var(--ash-text-secondary)]">
+                    {f.mimeType} • {(f.sizeBytes / (1024 * 1024)).toFixed(2)} MB
+                  </div>
                 </div>
-                <div className="text-[10px] text-[var(--ash-text-secondary)]">
-                  {f.folderPath} • {(f.sizeBytes / (1024 * 1024)).toFixed(2)} MB
+                <div className="flex items-center gap-1 shrink-0">
+                  {f.webViewLink && (
+                    <a
+                      href={f.webViewLink}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="p-1.5 rounded-lg text-cyan-300 hover:bg-cyan-500/10"
+                      title={tr('Ouvrir sur Google Drive', 'Open in Google Drive')}
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => deleteRemoteDriveFile(f.id)}
+                    className="p-1.5 rounded-lg text-red-400 hover:bg-red-500/10"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => deleteRemoteDriveFile(f.id)}
-                className="p-1.5 rounded-lg text-red-400 hover:bg-red-500/10 shrink-0"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       </div>
 

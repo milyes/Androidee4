@@ -16,6 +16,7 @@ import {
   Contact,
   DriveUploadState,
   GeminiAnalysisResponse,
+  GoogleOAuthSession,
   Ia22SessionStatus,
   NavigationTab,
   PlayerState,
@@ -177,8 +178,14 @@ export interface AudioSyncContextValue {
   userGoogleEmail: string;
   googleAccountDisplayName: string;
   isGoogleAccountConnected: boolean;
+  oauthSession: GoogleOAuthSession;
+  isConnectingGoogle: boolean;
+  driveStorageQuota: { limit?: string; usage?: string; usageInDrive?: string } | null;
+  driveError: string | null;
+  refreshGoogleSession: () => Promise<GoogleOAuthSession | null>;
+  connectGoogleOAuthPopup: (loginHint?: string) => Promise<void>;
   updateGoogleAccount: (email: string, displayName?: string) => void;
-  disconnectGoogleAccount: () => void;
+  disconnectGoogleAccount: () => Promise<void>;
   isRealDeviceModeGlobal: boolean;
   realDeviceParameters: RealDeviceParameters;
   activateAllRealModeParameters: () => void;
@@ -276,7 +283,7 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     loadJson<Contact[]>(STORAGE_KEYS.CONTACTS, SEED_CONTACTS)
   );
   const [remoteDriveFiles, setRemoteDriveFiles] = useState<RemoteDriveFile[]>(() =>
-    loadJson<RemoteDriveFile[]>(STORAGE_KEYS.DRIVE_FILES, SEED_REMOTE_DRIVE_FILES)
+    loadJson<RemoteDriveFile[]>(STORAGE_KEYS.DRIVE_FILES, [])
   );
   const [rcloneConfig, setRcloneConfigState] = useState<RcloneSyncConfig>(() =>
     loadJson<RcloneSyncConfig>(STORAGE_KEYS.RCLONE_CONFIG, DEFAULT_RCLONE_CONFIG)
@@ -293,9 +300,25 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [googleAccountDisplayName, setGoogleAccountDisplayName] = useState<string>(() =>
     loadJson<string>(STORAGE_KEYS.ACCOUNT_NAME, '1976ilies')
   );
-  const [isGoogleAccountConnected, setIsGoogleAccountConnected] = useState<boolean>(() =>
-    loadJson<boolean>(STORAGE_KEYS.ACCOUNT_CONNECTED, true)
-  );
+  const [isGoogleAccountConnected, setIsGoogleAccountConnected] = useState<boolean>(false);
+  const [oauthSession, setOauthSession] = useState<GoogleOAuthSession>({
+    oauthConfigured: true,
+    connected: false,
+    email: null,
+    name: null,
+    picture: null,
+    scopes: [],
+    expiresAt: null,
+    hasDriveReadScope: false,
+    hasDriveWriteScope: false,
+  });
+  const [isConnectingGoogle, setIsConnectingGoogle] = useState<boolean>(false);
+  const [driveStorageQuota, setDriveStorageQuota] = useState<{
+    limit?: string;
+    usage?: string;
+    usageInDrive?: string;
+  } | null>(null);
+  const [driveError, setDriveError] = useState<string | null>(null);
   const [isAutoSyncEnabled, setIsAutoSyncEnabledState] = useState<boolean>(() =>
     loadJson<boolean>(STORAGE_KEYS.AUTO_SYNC, true)
   );
@@ -614,80 +637,153 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const syncRecordingToDrive = useCallback(
     async (rec: AudioRecording) => {
+      const cmd = `gdrive-api upload ${rec.fileName} -> ${rcloneConfig.remoteName}:${rcloneConfig.remoteFolder}`;
+
+      if (!oauthSession.connected) {
+        const msg = tr(
+          'Connexion Google OAuth 2.0 requise avant toute synchronisation Drive.',
+          'Google OAuth 2.0 sign-in required before Drive sync.'
+        );
+        setDriveUploadState({
+          isUploading: false,
+          currentFileName: rec.fileName,
+          progressPercent: 0,
+          statusMessage: msg,
+          lastError: msg,
+        });
+        showToast(`⚠️ ${msg}`, 'warning');
+        return;
+      }
+
       setRecordings((prev) =>
         prev.map((r) => (r.id === rec.id ? { ...r, syncStatus: 'SYNCING' } : r))
       );
       setDriveUploadState({
         isUploading: true,
         currentFileName: rec.fileName,
-        progressPercent: 15,
-        statusMessage: tr(`Upload rclone vers ${rcloneConfig.remoteName}:${rcloneConfig.remoteFolder}...`, `Uploading via rclone to ${rcloneConfig.remoteName}:${rcloneConfig.remoteFolder}...`),
+        progressPercent: 25,
+        statusMessage: tr(
+          `Envoi Google Drive API (${oauthSession.email || userGoogleEmail})...`,
+          `Uploading via Google Drive API (${oauthSession.email || userGoogleEmail})...`
+        ),
         lastError: null,
       });
 
-      const cmd = `rclone copy ${rec.localPath} ${rcloneConfig.remoteName}:${rcloneConfig.remoteFolder}${
-        rcloneConfig.dryRun ? ' --dry-run' : ''
-      } --transfers=${rcloneConfig.transfers} --bwlimit=${rcloneConfig.bwlimit}`;
+      try {
+        const blob = await getAudioBlob(rec.id);
+        const audioBase64 = blob ? await blobToBase64(blob) : '';
+        setDriveUploadState((prev) => ({ ...prev, progressPercent: 55 }));
 
-      for (const pct of [35, 65, 90, 100]) {
-        await new Promise((r) => setTimeout(r, 220));
-        setDriveUploadState((prev) => ({ ...prev, progressPercent: pct }));
+        const resp = await fetch('/api/drive/sync', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: rec.fileName,
+            mimeType: blob?.type || rec.mimeType || 'audio/webm',
+            audioBase64,
+          }),
+        });
+
+        const data = (await resp.json()) as {
+          ok?: boolean;
+          file?: RemoteDriveFile;
+          error?: string;
+          message?: string;
+        };
+
+        const now = Date.now();
+        if (!resp.ok || !data.ok || !data.file) {
+          const errMsg = data.message || `HTTP ${resp.status}`;
+          setRecordings((prev) =>
+            prev.map((r) => (r.id === rec.id ? { ...r, syncStatus: 'FAILED' } : r))
+          );
+          appendSyncLog({
+            recordingId: rec.id,
+            commandExecuted: cmd,
+            status: 'FAILED',
+            progressPercent: 55,
+            bytesTransferred: '0.0 MB',
+            timestamp: now,
+            errorMessage: errMsg,
+          });
+          setDriveUploadState({
+            isUploading: false,
+            currentFileName: rec.fileName,
+            progressPercent: 0,
+            statusMessage: errMsg,
+            lastError: errMsg,
+          });
+          showToast(`⚠️ ${errMsg}`, 'warning');
+          return;
+        }
+
+        setRecordings((prev) =>
+          prev.map((r) =>
+            r.id === rec.id
+              ? {
+                  ...r,
+                  isSynced: true,
+                  syncStatus: 'CLOUD_SYNCED',
+                  cloudPath: `${rcloneConfig.remoteName}:${rcloneConfig.remoteFolder}${r.fileName}`,
+                }
+              : r
+          )
+        );
+        setRemoteDriveFiles((prev) => [data.file!, ...prev.filter((f) => f.id !== data.file!.id)]);
+        appendSyncLog({
+          recordingId: rec.id,
+          commandExecuted: cmd,
+          status: 'SUCCESS',
+          progressPercent: 100,
+          bytesTransferred: `${rec.fileSizeMb.toFixed(1)} MB`,
+          timestamp: now,
+          errorMessage: null,
+        });
+        setLastDriveSyncTimestamp(now);
+        setLastDriveSyncSummary(
+          tr(
+            `${rec.fileName} synchronisé sur Google Drive (${rec.fileSizeMb.toFixed(1)} MB)`,
+            `${rec.fileName} synced to Google Drive (${rec.fileSizeMb.toFixed(1)} MB)`
+          )
+        );
+        setDriveUploadState({
+          isUploading: false,
+          currentFileName: null,
+          progressPercent: 100,
+          statusMessage: tr('Synchronisation Drive terminée ✓', 'Drive sync complete ✓'),
+          lastError: null,
+        });
+        showToast(
+          tr(`☁️ ${rec.fileName} synchronisé sur Google Drive`, `☁️ ${rec.fileName} synced to Google Drive`),
+          'success'
+        );
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : 'Erreur réseau Drive';
+        const now = Date.now();
+        setRecordings((prev) =>
+          prev.map((r) => (r.id === rec.id ? { ...r, syncStatus: 'FAILED' } : r))
+        );
+        appendSyncLog({
+          recordingId: rec.id,
+          commandExecuted: cmd,
+          status: 'FAILED',
+          progressPercent: 0,
+          bytesTransferred: '0.0 MB',
+          timestamp: now,
+          errorMessage: errMsg,
+        });
+        setDriveUploadState({
+          isUploading: false,
+          currentFileName: rec.fileName,
+          progressPercent: 0,
+          statusMessage: errMsg,
+          lastError: errMsg,
+        });
+        showToast(`❌ ${errMsg}`, 'error');
       }
-
-      const now = Date.now();
-      setRecordings((prev) =>
-        prev.map((r) =>
-          r.id === rec.id
-            ? {
-                ...r,
-                isSynced: true,
-                syncStatus: 'CLOUD_SYNCED',
-                cloudPath: `${rcloneConfig.remoteName}:${rcloneConfig.remoteFolder}${r.fileName}`,
-              }
-            : r
-        )
-      );
-
-      setRemoteDriveFiles((prev) => {
-        const exists = prev.some((f) => f.name === rec.fileName);
-        if (exists) return prev;
-        return [
-          {
-            id: `gd-${rec.id}-${now}`,
-            name: rec.fileName,
-            sizeBytes: Math.round(rec.fileSizeMb * 1024 * 1024),
-            modifiedTime: new Date(now).toISOString(),
-            mimeType: rec.mimeType || 'audio/wav',
-            folderPath: `${rcloneConfig.remoteName}:${rcloneConfig.remoteFolder}`,
-          },
-          ...prev,
-        ];
-      });
-
-      appendSyncLog({
-        recordingId: rec.id,
-        commandExecuted: cmd,
-        status: 'SUCCESS',
-        progressPercent: 100,
-        bytesTransferred: `${rec.fileSizeMb.toFixed(1)} MB`,
-        timestamp: now,
-        errorMessage: null,
-      });
-
-      setLastDriveSyncTimestamp(now);
-      setLastDriveSyncSummary(
-        tr(`${rec.fileName} synchronisé (${rec.fileSizeMb.toFixed(1)} MB)`, `${rec.fileName} synced (${rec.fileSizeMb.toFixed(1)} MB)`)
-      );
-      setDriveUploadState({
-        isUploading: false,
-        currentFileName: null,
-        progressPercent: 100,
-        statusMessage: tr('Synchronisation Drive terminée ✓', 'Drive sync complete ✓'),
-        lastError: null,
-      });
-      showToast(tr(`☁️ ${rec.fileName} synchronisé sur Google Drive`, `☁️ ${rec.fileName} synced to Google Drive`), 'success');
     },
-    [appendSyncLog, rcloneConfig, showToast, tr]
+    [appendSyncLog, oauthSession.connected, oauthSession.email, rcloneConfig, showToast, tr, userGoogleEmail]
   );
 
   const syncAllPendingRecordings = useCallback(async () => {
@@ -1175,17 +1271,54 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const fetchDriveRemoteFiles = useCallback(async () => {
     setIsFetchingDriveFiles(true);
-    await new Promise((r) => setTimeout(r, 450));
-    setIsFetchingDriveFiles(false);
-    setLastDriveSyncTimestamp(Date.now());
-    showToast(
-      tr(
-        `☁️ ${remoteDriveFiles.length} fichier(s) listés sur Google Drive (${userGoogleEmail})`,
-        `☁️ Listed ${remoteDriveFiles.length} file(s) from Google Drive (${userGoogleEmail})`
-      ),
-      'info'
-    );
-  }, [remoteDriveFiles.length, showToast, tr, userGoogleEmail]);
+    setDriveError(null);
+    try {
+      const resp = await fetch('/api/drive/files', { credentials: 'include' });
+      const data = (await resp.json()) as {
+        connected?: boolean;
+        email?: string;
+        files?: RemoteDriveFile[];
+        storageQuota?: { limit?: string; usage?: string; usageInDrive?: string } | null;
+        error?: string;
+        message?: string;
+      };
+
+      if (!resp.ok) {
+        const errMsg = data.message || `HTTP ${resp.status}`;
+        setDriveError(errMsg);
+        if (resp.status === 401) {
+          setIsGoogleAccountConnected(false);
+          setOauthSession((prev) => ({ ...prev, connected: false }));
+        }
+        showToast(`⚠️ ${errMsg}`, 'warning');
+        return;
+      }
+
+      const files = data.files || [];
+      setRemoteDriveFiles(files);
+      setDriveStorageQuota(data.storageQuota || null);
+      setLastDriveSyncTimestamp(Date.now());
+      setLastDriveSyncSummary(
+        tr(
+          `${files.length} fichier(s) récupérés depuis Google Drive (${data.email || userGoogleEmail})`,
+          `${files.length} file(s) fetched from Google Drive (${data.email || userGoogleEmail})`
+        )
+      );
+      showToast(
+        tr(
+          `☁️ ${files.length} fichier(s) Google Drive chargés (${data.email || userGoogleEmail})`,
+          `☁️ Loaded ${files.length} Google Drive file(s) (${data.email || userGoogleEmail})`
+        ),
+        'success'
+      );
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Erreur réseau Google Drive';
+      setDriveError(errMsg);
+      showToast(`❌ ${errMsg}`, 'error');
+    } finally {
+      setIsFetchingDriveFiles(false);
+    }
+  }, [showToast, tr, userGoogleEmail]);
 
   const uploadRecordingToDrive = useCallback(
     async (rec: AudioRecording) => {
@@ -1197,12 +1330,173 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const deleteRemoteDriveFile = useCallback(
     (id: string) => {
       setRemoteDriveFiles((prev) => prev.filter((f) => f.id !== id));
-      showToast(tr('Fichier retiré de Drive', 'File removed from Drive'), 'info');
+      showToast(tr('Fichier masqué de la vue locale', 'File removed from local view'), 'info');
     },
     [showToast, tr]
   );
 
-  // --- Google Account & Real Mode ---
+  // --- Google OAuth 2.0 & Real Mode ---
+  const applyOAuthSession = useCallback((session: GoogleOAuthSession) => {
+    setOauthSession(session);
+    if (session.connected && session.email) {
+      setUserGoogleEmail(session.email);
+      setGoogleAccountDisplayName(session.name || session.email.split('@')[0]);
+      setIsGoogleAccountConnected(true);
+      setRealDeviceParameters((prev) => ({ ...prev, realGoogleAuthOAuth: true }));
+      setDriveError(null);
+    } else {
+      setIsGoogleAccountConnected(false);
+      setDriveStorageQuota(null);
+    }
+  }, []);
+
+  const refreshGoogleSession = useCallback(async (): Promise<GoogleOAuthSession | null> => {
+    try {
+      const resp = await fetch('/api/auth/google/session', { credentials: 'include' });
+      if (!resp.ok) return null;
+      const session = (await resp.json()) as GoogleOAuthSession;
+      applyOAuthSession(session);
+      return session;
+    } catch {
+      return null;
+    }
+  }, [applyOAuthSession]);
+
+  useEffect(() => {
+    void (async () => {
+      const session = await refreshGoogleSession();
+      if (session?.connected) {
+        await fetchDriveRemoteFiles();
+      }
+    })();
+    // Run once on mount to hydrate OAuth session
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const connectGoogleOAuthPopup = useCallback(
+    async (loginHint?: string) => {
+      setIsConnectingGoogle(true);
+      setDriveError(null);
+      try {
+        const hint = (loginHint ?? userGoogleEmail ?? '').trim();
+        const urlEndpoint = hint
+          ? `/api/auth/google/url?loginHint=${encodeURIComponent(hint)}`
+          : '/api/auth/google/url';
+        const resp = await fetch(urlEndpoint, { credentials: 'include' });
+        const data = (await resp.json()) as {
+          url?: string;
+          error?: string;
+          message?: string;
+        };
+
+        if (!resp.ok || !data.url) {
+          const msg =
+            data.message ||
+            tr(
+              'OAuth 2.0 Google non configuré sur le serveur.',
+              'Google OAuth 2.0 is not configured on the server.'
+            );
+          setDriveError(msg);
+          showToast(`❌ ${msg}`, 'error');
+          setIsConnectingGoogle(false);
+          return;
+        }
+
+        const width = 520;
+        const height = 680;
+        const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2));
+        const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - height) / 2));
+        const popup = window.open(
+          data.url,
+          'ash_google_oauth',
+          `width=${width},height=${height},left=${left},top=${top},menubar=no,toolbar=no,status=no`
+        );
+
+        if (!popup) {
+          // Popup blocked -> redirect in current window
+          window.location.assign(data.url);
+          return;
+        }
+
+        let settled = false;
+        let pollTimer: number | null = null;
+
+        const cleanup = () => {
+          window.removeEventListener('message', onMessage);
+          if (pollTimer !== null) {
+            window.clearInterval(pollTimer);
+            pollTimer = null;
+          }
+        };
+
+        const onMessage = async (event: MessageEvent) => {
+          if (event.origin !== window.location.origin) return;
+          const payload = event.data as
+            | { type: 'GOOGLE_OAUTH_SUCCESS'; session?: GoogleOAuthSession }
+            | { type: 'GOOGLE_OAUTH_ERROR'; error?: string }
+            | undefined;
+          if (!payload || !payload.type) return;
+
+          if (payload.type === 'GOOGLE_OAUTH_SUCCESS') {
+            settled = true;
+            cleanup();
+            setIsConnectingGoogle(false);
+            if (payload.session) {
+              applyOAuthSession(payload.session);
+              showToast(
+                tr(
+                  `✅ Compte Google connecté : ${payload.session.email}`,
+                  `✅ Google account connected: ${payload.session.email}`
+                ),
+                'success'
+              );
+            } else {
+              await refreshGoogleSession();
+            }
+            await fetchDriveRemoteFiles();
+          } else if (payload.type === 'GOOGLE_OAUTH_ERROR') {
+            settled = true;
+            cleanup();
+            setIsConnectingGoogle(false);
+            const errMsg = payload.error || tr('Connexion Google annulée', 'Google sign-in cancelled');
+            setDriveError(errMsg);
+            showToast(`❌ ${errMsg}`, 'error');
+          }
+        };
+
+        window.addEventListener('message', onMessage);
+
+        pollTimer = window.setInterval(async () => {
+          if (settled) {
+            cleanup();
+            return;
+          }
+          if (popup.closed) {
+            cleanup();
+            const updated = await refreshGoogleSession();
+            setIsConnectingGoogle(false);
+            if (updated?.connected) {
+              showToast(
+                tr(
+                  `✅ Compte Google connecté : ${updated.email}`,
+                  `✅ Google account connected: ${updated.email}`
+                ),
+                'success'
+              );
+              await fetchDriveRemoteFiles();
+            }
+          }
+        }, 500);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Erreur OAuth 2.0';
+        setDriveError(msg);
+        showToast(`❌ ${msg}`, 'error');
+        setIsConnectingGoogle(false);
+      }
+    },
+    [applyOAuthSession, fetchDriveRemoteFiles, refreshGoogleSession, showToast, tr, userGoogleEmail]
+  );
+
   const updateGoogleAccount = useCallback(
     (email: string, displayName = '') => {
       const trimmed = email.trim();
@@ -1212,21 +1506,44 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
       setUserGoogleEmail(trimmed);
       setGoogleAccountDisplayName(displayName.trim() || trimmed.split('@')[0]);
-      setIsGoogleAccountConnected(true);
-      showToast(tr(`✅ Connecté en tant que ${trimmed}`, `✅ Signed in as ${trimmed}`), 'success');
+      showToast(
+        tr(
+          `Compte cible défini sur ${trimmed}. Lancez OAuth 2.0 pour authentifier.`,
+          `Target account set to ${trimmed}. Launch OAuth 2.0 to authenticate.`
+        ),
+        'info'
+      );
     },
     [showToast, tr]
   );
 
-  const disconnectGoogleAccount = useCallback(() => {
+  const disconnectGoogleAccount = useCallback(async () => {
+    try {
+      await fetch('/api/auth/google/logout', { method: 'POST', credentials: 'include' });
+    } catch {
+      // ignore
+    }
+    setOauthSession((prev) => ({
+      ...prev,
+      connected: false,
+      email: null,
+      name: null,
+      picture: null,
+      scopes: [],
+      expiresAt: null,
+      hasDriveReadScope: false,
+      hasDriveWriteScope: false,
+    }));
     setIsGoogleAccountConnected(false);
-    showToast(tr('Compte Google déconnecté', 'Google account disconnected'), 'info');
+    setDriveStorageQuota(null);
+    setDriveError(null);
+    setRemoteDriveFiles([]);
+    showToast(tr('Compte Google OAuth2 déconnecté', 'Google OAuth2 account disconnected'), 'info');
   }, [showToast, tr]);
 
   const activateAllRealModeParameters = useCallback(() => {
     setRealDeviceParameters({ ...DEFAULT_REAL_PARAMETERS });
     setIsAutoSyncEnabledState(true);
-    setIsGoogleAccountConnected(true);
     setRcloneConfigState((prev) => ({
       ...prev,
       dryRun: false,
@@ -1245,8 +1562,6 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setRecorderState((prev) => ({ ...prev, isSilenceDetectionEnabled: enabled }));
       } else if (key === 'realRcloneExecution') {
         setRcloneConfigState((prev) => ({ ...prev, dryRun: !enabled }));
-      } else if (key === 'realGoogleAuthOAuth') {
-        setIsGoogleAccountConnected(enabled);
       } else if (key === 'realAutoCloudSync') {
         setIsAutoSyncEnabledState(enabled);
       }
@@ -1688,6 +2003,12 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     userGoogleEmail,
     googleAccountDisplayName,
     isGoogleAccountConnected,
+    oauthSession,
+    isConnectingGoogle,
+    driveStorageQuota,
+    driveError,
+    refreshGoogleSession,
+    connectGoogleOAuthPopup,
     updateGoogleAccount,
     disconnectGoogleAccount,
     isRealDeviceModeGlobal,

@@ -7,8 +7,18 @@ import {
   RefreshCw,
   Search,
   Clock,
+  KeyRound,
+  ExternalLink,
+  HardDrive,
 } from 'lucide-react';
 import { useAudioSync } from '../context/AudioSyncContext';
+
+function formatBytesToHuman(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
 
 export const GoogleDriveSyncScreen: React.FC = () => {
   const {
@@ -23,6 +33,14 @@ export const GoogleDriveSyncScreen: React.FC = () => {
     lastDriveSyncTimestamp,
     lastDriveSyncSummary,
     userGoogleEmail,
+    oauthSession,
+    isConnectingGoogle,
+    isFetchingDriveFiles,
+    remoteDriveFiles,
+    driveStorageQuota,
+    driveError,
+    connectGoogleOAuthPopup,
+    fetchDriveRemoteFiles,
   } = useAudioSync();
 
   const [syncedSearch, setSyncedSearch] = useState('');
@@ -33,14 +51,12 @@ export const GoogleDriveSyncScreen: React.FC = () => {
     [recordings]
   );
 
-  const syncedRecordings = useMemo(() => {
+  const filteredRemoteFiles = useMemo(() => {
     const q = syncedSearch.toLowerCase().trim();
-    return recordings.filter(
-      (r) =>
-        r.isSynced &&
-        (!q || r.fileName.toLowerCase().includes(q) || r.cloudPath.toLowerCase().includes(q))
+    return remoteDriveFiles.filter(
+      (f) => !q || f.name.toLowerCase().includes(q) || f.mimeType.toLowerCase().includes(q)
     );
-  }, [recordings, syncedSearch]);
+  }, [remoteDriveFiles, syncedSearch]);
 
   const filteredLogs = useMemo(() => {
     return syncLogs.filter((l) => logFilter === 'ALL' || l.status === logFilter).slice(0, 60);
@@ -57,8 +73,104 @@ export const GoogleDriveSyncScreen: React.FC = () => {
           <ArrowLeft className="w-4 h-4" />
           {tr('Retour Cloud Sync', 'Back to Cloud Sync')}
         </button>
-        <span className="text-[11px] font-mono text-cyan-400">{userGoogleEmail}</span>
+        <div className="flex items-center gap-2">
+          <span
+            className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+              oauthSession.connected
+                ? 'bg-emerald-500/15 text-emerald-400'
+                : 'bg-amber-500/15 text-amber-300'
+            }`}
+          >
+            {oauthSession.connected ? 'OAuth2 LIVE' : 'OAuth2 REQUIS'}
+          </span>
+          <span className="text-[11px] font-mono text-cyan-400">
+            {oauthSession.email || userGoogleEmail}
+          </span>
+        </div>
       </div>
+
+      {/* Live OAuth Connection Strip */}
+      {!oauthSession.connected ? (
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="text-sm font-extrabold text-amber-300">
+              {tr(
+                'Connecter votre compte Google en Mode Réel',
+                'Connect Your Google Account in Real Mode'
+              )}
+            </div>
+            <p className="text-xs text-[var(--ash-text-secondary)]">
+              {tr(
+                'Authentifiez votre compte Google via OAuth 2.0 pour lire votre Google Drive réel et vérifier le quota.',
+                'Authenticate via Google OAuth 2.0 to read your live Google Drive files and quota.'
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isConnectingGoogle}
+            onClick={() => void connectGoogleOAuthPopup(userGoogleEmail)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 font-extrabold text-xs"
+          >
+            <KeyRound className="w-4 h-4" />
+            {isConnectingGoogle
+              ? tr('Connexion...', 'Connecting...')
+              : tr('Connecter Google (OAuth 2.0)', 'Connect Google (OAuth 2.0)')}
+          </button>
+        </div>
+      ) : (
+        <div className="rounded-2xl border border-cyan-500/35 bg-[var(--ash-surface)] p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            {oauthSession.picture && (
+              <img
+                src={oauthSession.picture}
+                alt={oauthSession.name || 'Google'}
+                className="w-10 h-10 rounded-full border border-emerald-400/50"
+                referrerPolicy="no-referrer"
+              />
+            )}
+            <div>
+              <div className="text-xs font-extrabold text-emerald-300 flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {oauthSession.email}
+              </div>
+              <div className="text-[11px] text-[var(--ash-text-secondary)] flex flex-wrap items-center gap-2 mt-0.5">
+                <span>
+                  {oauthSession.hasDriveWriteScope
+                    ? tr('Mode Drive : Lecture + Upload', 'Drive Mode: Read + Upload')
+                    : tr('Mode Drive : Lecture & Métadonnées (API v3)', 'Drive Mode: Read & Metadata (API v3)')}
+                </span>
+                {driveStorageQuota?.usageInDrive && (
+                  <span className="font-mono text-cyan-300 inline-flex items-center gap-1">
+                    <HardDrive className="w-3 h-3" />
+                    {formatBytesToHuman(Number(driveStorageQuota.usageInDrive))}
+                    {driveStorageQuota.limit
+                      ? ` / ${formatBytesToHuman(Number(driveStorageQuota.limit))}`
+                      : ''}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={isFetchingDriveFiles}
+            onClick={() => void fetchDriveRemoteFiles()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 text-xs font-bold"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isFetchingDriveFiles ? 'animate-spin' : ''}`} />
+            {tr('Actualiser Drive API', 'Refresh Drive API')}
+          </button>
+        </div>
+      )}
+
+      {driveError && (
+        <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/35 text-xs text-red-300 flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{driveError}</span>
+        </div>
+      )}
 
       {/* Hero Manual Sync Card */}
       <div className="rounded-2xl border border-emerald-500/40 bg-gradient-to-br from-[var(--ash-surface)] to-emerald-950/30 p-5 space-y-3">
@@ -116,11 +228,14 @@ export const GoogleDriveSyncScreen: React.FC = () => {
         )}
       </div>
 
-      {/* Synced Files Search */}
+      {/* Live Google Drive Files Search */}
       <div className="rounded-2xl border border-[var(--ash-outline)]/40 bg-[var(--ash-surface)] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold text-sm text-[var(--ash-text-primary)]">
-            {tr(`Fichiers Confirmés sur Drive (${syncedRecordings.length})`, `Confirmed on Drive (${syncedRecordings.length})`)}
+            {tr(
+              `Fichiers Google Drive (${filteredRemoteFiles.length})`,
+              `Google Drive Files (${filteredRemoteFiles.length})`
+            )}
           </h3>
           <div className="relative w-full sm:w-64">
             <Search className="w-3.5 h-3.5 text-[var(--ash-text-secondary)] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -134,19 +249,47 @@ export const GoogleDriveSyncScreen: React.FC = () => {
           </div>
         </div>
 
-        <div className="space-y-2">
-          {syncedRecordings.map((r) => (
-            <div
-              key={r.id}
-              className="p-3 rounded-xl bg-[var(--ash-bg)] border border-emerald-500/25 flex items-center justify-between gap-2 text-xs"
-            >
-              <div className="min-w-0">
-                <div className="font-bold text-[var(--ash-text-primary)] truncate">{r.fileName}</div>
-                <div className="text-[11px] font-mono text-emerald-400 truncate">{r.cloudPath}</div>
-              </div>
-              <span className="font-mono text-[11px] shrink-0">{r.fileSizeMb.toFixed(1)} MB</span>
+        <div className="space-y-2 max-h-80 overflow-y-auto">
+          {filteredRemoteFiles.length === 0 ? (
+            <div className="p-4 rounded-xl bg-[var(--ash-bg)] border border-[var(--ash-outline)]/25 text-xs text-[var(--ash-text-secondary)] text-center">
+              {oauthSession.connected
+                ? tr('Aucun fichier trouvé sur Google Drive.', 'No files found on Google Drive.')
+                : tr(
+                    'Connectez votre compte Google via OAuth 2.0 pour charger vos fichiers Drive réels.',
+                    'Connect your Google account via OAuth 2.0 to load your real Drive files.'
+                  )}
             </div>
-          ))}
+          ) : (
+            filteredRemoteFiles.map((f) => (
+              <div
+                key={f.id}
+                className="p-3 rounded-xl bg-[var(--ash-bg)] border border-emerald-500/25 flex items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="font-bold text-[var(--ash-text-primary)] truncate">{f.name}</div>
+                  <div className="text-[11px] font-mono text-emerald-400 truncate">
+                    {f.mimeType} • {new Date(f.modifiedTime).toLocaleDateString()}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-mono text-[11px]">
+                    {f.sizeBytes > 0 ? formatBytesToHuman(f.sizeBytes) : 'Google Doc / Folder'}
+                  </span>
+                  {f.webViewLink && (
+                    <a
+                      href={f.webViewLink}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="p-1.5 rounded-lg bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25"
+                      title={tr('Ouvrir dans Google Drive', 'Open in Google Drive')}
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
         </div>
       </div>
 

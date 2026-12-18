@@ -158,6 +158,19 @@ export interface RemoteDriveFile {
   modifiedTime: string;
   mimeType: string;
   folderPath: string;
+  webViewLink?: string;
+}
+
+export interface GoogleOAuthSession {
+  oauthConfigured: boolean;
+  connected: boolean;
+  email: string | null;
+  name: string | null;
+  picture: string | null;
+  scopes: string[];
+  expiresAt: number | null;
+  hasDriveReadScope: boolean;
+  hasDriveWriteScope: boolean;
 }
 
 export interface StreamChannelPreset {
